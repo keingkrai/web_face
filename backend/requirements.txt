@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+supabase
+Pillow
+python-multipart
+ultralytics
+numpy
+torch
