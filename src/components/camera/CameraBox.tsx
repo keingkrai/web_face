@@ -140,30 +140,36 @@ const CameraBox: React.FC<CameraBoxProps> = ({ onLog }) => {
     overlayCanvas.height = video.videoHeight;
 
     detections.forEach((detection) => {
-      const [x1, y1, x2, y2] = detection.box;
-      const confidence = detection.confidence;
-      const className = detection.class_name;
+    const [x1, y1, x2, y2] = detection.box;
+    const confidence = detection.confidence;
+    const className = detection.class_name;
 
-      // Draw bounding box
-      context.beginPath();
-      context.rect(x1, y1, x2 - x1, y2 - y1);
-      context.lineWidth = 2;
-      context.strokeStyle = "#00FF00"; // Green color
-      context.fillStyle = "rgba(0, 255, 0, 0.2)"; // Light green fill
-      context.stroke();
-      context.fillRect(x1, y1, x2 - x1, y2 - y1);
+    // Draw bounding box
+    context.beginPath();
+    context.rect(x1, y1, x2 - x1, y2 - y1);
+    context.lineWidth = 2;
+    context.strokeStyle = className.includes("Glasses") ? "#0000FF" : "#00FF00";
+    context.stroke();
 
-      // Draw label background
-      const label = `${className} ${confidence.toFixed(2)}`;
-      const textWidth = context.measureText(label).width;
-      context.fillStyle = "#00FF00"; // Green background for text
-      context.fillRect(x1, y1 - 20, textWidth + 8, 20);
+    // Draw label background
+    const label = `${className} ${(confidence ?? 0).toFixed(2)}`;
+    context.font = "16px Arial";
+    const textWidth = context.measureText(label).width;
+    const paddingX = 6;
+    const paddingY = 4;
+    const fontSize = 16;
 
-      // Draw label text
-      context.font = "14px Arial";
-      context.fillStyle = "#000000"; // Black text
-      context.fillText(label, x1 + 4, y1 - 5);
-    });
+    const boxWidth = textWidth + paddingX * 2;
+    const boxHeight = fontSize + paddingY * 2;
+    const boxX = x1;
+    const boxY = y1 - boxHeight < 0 ? y1 : y1 - boxHeight;
+
+    context.fillStyle = "rgba(0, 0, 0, 0.7)";
+    context.fillRect(boxX, boxY, boxWidth, boxHeight);
+
+    context.fillStyle = "#FFFFFF";
+    context.fillText(label, boxX + paddingX, boxY + fontSize + paddingY/2 - 2);
+  });
   }, [detections, isCameraOn]);
 
   return (

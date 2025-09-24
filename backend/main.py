@@ -1,15 +1,16 @@
+# main.py
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from supabase import create_client, Client
 from dotenv import load_dotenv
-import os
-import base64
+import os, base64
 from PIL import Image
 import io
+import numpy as np
 from pydantic import BaseModel
 from datetime import datetime
 
-from model import load_yolo_models, run_inference
+from model import load_models, run_inference
 
 load_dotenv()
 
@@ -23,7 +24,7 @@ app = FastAPI()
 # Configure CORS
 origins = [
     "http://localhost",
-    "http://localhost:3000", # Next.js frontend
+    "http://localhost:3000",
     "http://127.0.0.1",
     "http://127.0.0.1:3000",
 ]
@@ -36,12 +37,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Load YOLO models once when the application starts
-model_person, model_glasses = load_yolo_models()
+# Load models once
+model_face, model_glasses, embedder, svm_clf, le, device = load_models()
 
 class ImageRequest(BaseModel):
     image_base64: str
-    # Add fields for student info if needed from frontend
     id_student: str = "unknown"
     name_student: str = "Unknown Student"
 
@@ -65,45 +65,35 @@ def add_log(log_entry: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @app.post("/detect")
 async def detect_faces(request: ImageRequest):
-    """
-    Receives a base64 encoded image, performs face detection using YOLO models,
-    logs the detection results to Supabase, and returns the bounding box coordinates.
-    """
-    global model_person, model_glasses
-    if model_person is None or model_glasses is None:
-        raise HTTPException(status_code=503, detail="YOLO models not loaded. Check backend logs for errors.")
-
     try:
         # Decode base64 image
         image_bytes = base64.b64decode(request.image_base64)
-        image = Image.open(io.BytesIO(image_bytes))
+        pil_image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        image = np.array(pil_image)[:, :, ::-1].copy()  # to BGR for OpenCV
 
-        # Perform inference using the refactored model.py function
-        detections = run_inference(image, model_person, model_glasses)
+        # Run inference
+        detections = run_inference(image, model_face, model_glasses, embedder, svm_clf, le, device)
 
-        log_message_parts = []
-        for det in detections:
-            log_message_parts.append(f"{det['class_name']} at {det['box']} with confidence {det['confidence']:.2f}")
+        # Build log
+        log_message = "No objects detected."
+        if detections:
+            parts = [f"{det['class_name']} at {det['box']} ({det['confidence']:.2f})"
+                     for det in detections]
+            log_message = "Detected: " + "; ".join(parts)
 
-        # Construct log entry for Supabase
-        if log_message_parts:
-            log_message = f"Detected: {'; '.join(log_message_parts)}"
-        else:
-            log_message = "No objects detected."
-
+        # Save log
         log_entry = {
-            "id_student": request.id_student, # Placeholder, should come from frontend
-            "name_student": request.name_student, # Placeholder, should come from frontend
-            "model": "YOLOv11_Person_Glasses", # Model used
+            "id_student": request.id_student,
+            "name_student": request.name_student,
+            "model": "FaceNet+SVM+YOLO_Glasses",
+            "time": datetime.utcnow().isoformat(),
             "message": log_message
         }
         supabase.table("logs").insert(log_entry).execute()
 
-        return {"detections": detections}
+        return {"detections": detections, "log_message": log_message}
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Detection failed: {e}")
-

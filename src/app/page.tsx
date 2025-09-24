@@ -1,8 +1,13 @@
 "use client"
 import { Camera } from "lucide-react";
-import CameraBox from "../components/camera/CameraBox";
+import dynamic from 'next/dynamic';
 import LogDisplay from '../components/ui/LogDisplay';
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
+
+const CameraBox = dynamic(() => import('../components/camera/CameraBox'), {
+  ssr: false,
+  loading: () => <div className="w-[640px] h-[480px] bg-black/20 rounded-lg flex items-center justify-center"><p className="text-white">Loading Camera...</p></div>,
+});
 
 interface LogEntry {
   timestamp: string;
@@ -10,9 +15,11 @@ interface LogEntry {
 }
 
 export default function Home() {
-  const [logs, setLogs] = useState<LogEntry[]>([
-    { timestamp: new Date().toLocaleTimeString(), message: "Application started." }
-  ]);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+
+  useEffect(() => {
+    setLogs([{ timestamp: new Date().toLocaleTimeString(), message: "Application started." }]);
+  }, []);
 
   const handleLog = useCallback((message: string) => {
     setLogs((prevLogs) => [

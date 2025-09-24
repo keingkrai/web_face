@@ -1,48 +1,69 @@
+# model.py
 from ultralytics import YOLO
-import torch
+import torch, cv2
 import numpy as np
+import joblib
+from facenet_pytorch import InceptionResnetV1
 
-def load_yolo_models():
+def load_models():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"⚡ Using device: {device}")
 
-    try:
-        model_person = YOLO("./best_person.pt").to(device)
-        model_glasses = YOLO("./best_glasses.pt").to(device)
-        print("✅ YOLO models loaded successfully.")
-        return model_person, model_glasses
-    except Exception as e:
-        print(f"❌ Error loading YOLO models: {e}")
-        return None, None
+    # YOLO face detector
+    model_face = YOLO("./yolov8n-face.pt").to(device)
 
-def run_inference(image, model_person, model_glasses):
-    if model_person is None or model_glasses is None:
-        return []
+    # YOLO glasses detector
+    model_glasses = YOLO("./best_glasses.pt").to(device)
 
+    # FaceNet + SVM
+    embedder = InceptionResnetV1(pretrained="vggface2").eval().to(device)
+    svm_clf = joblib.load("face_svm.pkl")
+    le = joblib.load("label_encoder.pkl")
+
+    print("✅ Models loaded successfully.")
+    return model_face, model_glasses, embedder, svm_clf, le, device
+
+
+def run_inference(image, model_face, model_glasses, embedder, svm_clf, le, device):
     detections = []
 
-    # Run person detection
-    results_person = model_person.predict(image, conf=0.3, verbose=False)
-    for r in results_person:
+    # --- Face Recognition (SVM) ---
+    results_face = model_face.predict(image, conf=0.5, verbose=False)
+    for r in results_face:
         for box in r.boxes:
             x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
-            conf = float(box.conf[0])
-            cls_id = int(box.cls[0])
-            class_name = r.names[cls_id] if r.names else f"class_{cls_id}"
+            face = image[y1:y2, x1:x2]
+            if face.size == 0: 
+                continue
+
+            # preprocess
+            face_resized = cv2.resize(face, (160, 160))
+            face_rgb = cv2.cvtColor(face_resized, cv2.COLOR_BGR2RGB)
+            face_tensor = torch.tensor(face_rgb/255., dtype=torch.float32).permute(2,0,1).unsqueeze(0).to(device)
+
+            with torch.no_grad():
+                embedding = embedder(face_tensor).cpu().numpy()
+
+            probs = svm_clf.predict_proba(embedding)[0]
+            pred = np.argmax(probs)
+            name = le.inverse_transform([pred])[0]
+            conf_face = probs[pred]
+
             detections.append({
                 "box": [x1, y1, x2, y2],
-                "confidence": conf,
-                "class_name": f"Person/{class_name}"
+                "confidence": float(conf_face),
+                "class_name": f"Person/{name}"
             })
 
-    # Run glasses detection
+    # --- Glasses Detection (YOLO) ---
     results_glasses = model_glasses.predict(image, conf=0.3, verbose=False)
     for r in results_glasses:
         for box in r.boxes:
             x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
             conf = float(box.conf[0])
             cls_id = int(box.cls[0])
-            class_name = r.names[cls_id] if r.names else f"class_{cls_id}"
+            class_name = r.names[cls_id]
+
             detections.append({
                 "box": [x1, y1, x2, y2],
                 "confidence": conf,
